@@ -86,7 +86,10 @@ read_data <- function(path, name){
                                  decay_wood = as.numeric(decay_wood),
                                  decay = as.numeric(decay),
                                  dbh_correction = 0,
-                                 dbh_pom = as.logical(dbh_pom)))
+                                 dbh_pom = as.logical(dbh_pom),
+                                 integrity = as.numeric(integrity),
+                                 forked = as.logical(forked),
+                                 dbh_height = as.numeric(dbh_height)))
       }
     }
 
@@ -154,7 +157,8 @@ read_data <- function(path, name){
                                  heightclass = as.numeric(heightclass),
                                  browsing = as.numeric(browsing),
                                  regeneratedon = as.numeric(regeneratedon),
-                                 count = as.numeric(count)))
+                                 count = as.numeric(count),
+                                 reestablished = as.logical(reestablished)))
       }
     }          
                 

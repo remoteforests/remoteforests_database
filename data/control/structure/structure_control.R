@@ -36,7 +36,7 @@ path <- "data/control/inp"
 ## third: manually convert 'Date' column in 'Plots' sheet to 'Date (short)' format and check it against 'EDIT_USER' & 'EDIT_DATE' columns -> fill in if necessary;
 ## fourth: check 'Measured' column in 'Trees' sheet against 'EDIT_USER' & 'EDIT_DATE' columns -> fill in if necessary;
 
-fm <- list.files(path, pattern = "_fm.xlsx", full.names = T)
+fm <- list.files(path, pattern = "_fm_clean.xlsx", full.names = T)
 
 for (i in fm){
   
@@ -226,6 +226,7 @@ ggplot(data.raw$tree) +
   theme(axis.text.x = element_text(angle = 90))
 
 ## double check tree census! (case_when() malfunctioning)
+## check tree: census %in% c(1,2,3,99) & dbh_pom %in% TRUE
 
 data.clean <- clean_structural_data(data = data.raw)
 

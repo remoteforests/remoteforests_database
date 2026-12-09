@@ -52,7 +52,7 @@ read_fm_data <- function(file){
     select(pid = IDPlots, tid = ID, x_m, y_m, Status, Growth, Layer, species, 
            DBH_mm, Height_m, crownht_m = CrownHeight_m, CrownDiam1_m, CrownDiam2_m,
            decayht = DecayHeight, decay_wood = DecayWood, Decay, Forked,
-           dbh_pom = PointOfMeasurement) %>%
+           dbh_pom = PointOfMeasurement, Integrity) %>%
     mutate(pid = as.numeric(pid),
            tid = as.numeric(tid),
            x_m = as.numeric(x_m),
@@ -70,7 +70,8 @@ read_fm_data <- function(file){
            decay_wood = as.numeric(decay_wood),
            Decay = as.numeric(Decay),
            Forked = as.numeric(Forked),
-           dbh_pom = as.numeric(dbh_pom))
+           dbh_pom = as.numeric(dbh_pom),
+           Integrity = as.numeric(Integrity))
   
   names(data.list$tree) <- tolower(names(data.list$tree))
    
@@ -166,8 +167,8 @@ read_fr_data <- function(file){
   
   data.list$regeneration_subplot <- read.xlsx(file, sheet = "regeneration_subplot")
   
-  if(!identical(c("date", "plotid", "subplot_n", "subplotsize_m2", "species", "htclass",
-                  "browsing",	"regeneratedon", "count"), 
+  if(!identical(c("date", "plotid", "subplot", "reestablished", "sampledarea_m2",
+                  "species", "heightclass", "browsing", "regeneratedon", "count"), 
                 names(data.list$regeneration_subplot))) 
     
     stop("Regeneration_subplot data do not match with required table format.")
@@ -175,10 +176,11 @@ read_fr_data <- function(file){
   data.list$regeneration_subplot <- data.list$regeneration_subplot %>%
     mutate(date = as.numeric(date),
            plotid = as.character(plotid),
-           subplot_n = as.numeric(subplot_n),
-           subplotsize_m2 = as.numeric(subplotsize_m2),
+           subplot = as.numeric(subplot),
+           reestablished = as.numeric(reestablished),
+           sampledarea_m2 = as.numeric(sampledarea_m2),
            species = as.character(species),
-           htclass = as.numeric(htclass),
+           heightclass = as.numeric(heightclass),
            browsing = as.numeric(browsing),
            regeneratedon = as.numeric(regeneratedon),
            count = as.numeric(count))
@@ -266,26 +268,30 @@ check_structural_data <- function(data, fk){
   
   tree.check <- tbl(KELuser, "tree") %>%
     filter(plot_id %in% old.plot.id) %>%
-    select(treeid, status_old = status, species_old = species, 
-           decayht_old = decayht, decay_wood_old = decay_wood,
+    select(treeid, status_old = status, integrity_old = integrity,
+           species_old = species, decayht_old = decayht, decay_wood_old = decay_wood,
            decay_old = decay, dbh_old = dbh_mm, x_old = x_m, y_old = y_m) %>%
     collect() %>%
     right_join(., data$tree, by = "treeid") %>%
-    mutate(
-      integrity = case_when(
-        status %in% c(1,11,15,21) ~ 1,
-        status %in% c(2,12,17,22) ~ 2,
-        status %in% c(3,13,23) ~ 3,
-        status %in% c(0,10) ~ 4,
-        status %in% c(4,14,16) ~ 5),
-      integrity_old = case_when(
-        status_old %in% c(1,11,15,21) ~ 1,
-        status_old %in% c(2,12,17,22) ~ 2,
-        status_old %in% c(3,13,23) ~ 3,
-        status_old %in% c(0,10) ~ 4,
-        status_old %in% c(4,14,16) ~ 5),
-      dbh_diff = abs(dbh_mm - dbh_old))
+    mutate(dbh_diff = abs(dbh_mm - dbh_old))
   
+  tree.ht.check <- tbl(KELuser, "tree") %>%
+    filter(treeid %in% local(data$tree$treeid),
+           !is.na(height_m),
+           status %in% 1,
+           integrity %in% 1) %>%
+    inner_join(., tbl(KELuser, "plot"), by = c("plot_id" = "id")) %>%
+    select(treeid, date, height_m) %>%
+    collect() %>%
+    group_by(treeid) %>%
+    arrange(desc(date), .by_group = T) %>%
+    filter(row_number() == 1) %>%
+    ungroup() %>%
+    mutate(htclass = floor(height_m / 10)) %>%
+    inner_join(., data$tree, by = "treeid") %>%
+    filter(status %in% 0,
+           integrity %in% 1)
+
   # plot
   
   error.list$P_date <- plot.check %>% filter(is.na(date) | !date > date_old)
@@ -307,29 +313,30 @@ check_structural_data <- function(data, fk){
   # tree
   
   error.list$T_status <- data$tree %>% filter(!status %in% fk$status_fk)
-  error.list$T_status_res <- tree.check %>% rowwise() %>% filter(status %in% c(1:4) & !status_old %in% c(1:4, NA))
-  error.list$T_status_int <- tree.check %>% rowwise() %>% filter(integrity < integrity_old & !status_old %in% 2)
-  error.list$T_status_qua <- data$tree %>% filter(status %in% c(0,15,21,22,23)) %>% left_join(., data$mortality, by = c("pid", "tid", "date","treeid"))
+  error.list$T_integrity <- data$tree %>% filter(!integrity %in% fk$integrity_fk)
+  error.list$T_status_res <- tree.check %>% rowwise() %>% filter(status %in% 1 & !status_old %in% c(1, NA))
+  error.list$T_status_int <- tree.check %>% rowwise() %>% filter(integrity < integrity_old & !(status_old %in% 1 & integrity_old %in% 2))
   error.list$T_growth <- data$tree %>% filter(!growth %in% fk$growth_fk & !is.na(growth))
-  error.list$T_growth_dead <- data$tree %>% filter(!status %in% c(1:4) & !is.na(growth))
+  error.list$T_growth_dead <- data$tree %>% filter(status %in% 0 & !is.na(growth))
   error.list$T_layer <- data$tree %>% filter(!layer %in% fk$layer_fk & !is.na(layer))
-  error.list$T_layer_dead <- data$tree %>% filter(!status %in% c(1:4) & !is.na(layer))
+  error.list$T_layer_dead <- data$tree %>% filter(status %in% 0 & !is.na(layer))
   error.list$T_species <- data$tree %>% filter(!species %in% fk$species_fk)
   error.list$T_species_change <- tree.check %>% rowwise() %>% filter(!species %in% species_old & !is.na(species_old))
   error.list$T_height <- data$tree %>% filter(crownht_m >= height_m)
-  error.list$T_decayht_height <- data$tree %>% filter(!status %in% c(1:4) & !is.na(height_m))
+  error.list$T_decayht_height <- data$tree %>% filter(status %in% 0 & !is.na(height_m))
+  error.list$T_decayht_height_old <- tree.ht.check %>% rowwise() %>% filter(decayht < htclass)
   error.list$T_decayht <- data$tree %>% filter(!decayht %in% fk$decayheight_fk & !is.na(decayht))
-  error.list$T_decayht_alive <- data$tree %>% filter(status %in% c(1:4) & !is.na(decayht))
-  error.list$T_decayht_stump <- data$tree %>% filter(status %in% c(0, 10) & !decayht %in% 0)
+  error.list$T_decayht_alive <- data$tree %>% filter(status %in% 1 & !is.na(decayht))
+  error.list$T_decayht_stump <- data$tree %>% filter(status %in% 0 & integrity %in% 4 & !decayht %in% 0)
   error.list$T_decayht_decay <- data$tree %>% filter(decay %in% 5 & !decayht %in% 0)
   error.list$T_decayht_res <- tree.check %>% rowwise() %>% filter(decayht > decayht_old & !decayht_old %in% -1)
-  error.list$T_decayht_log <- tree.check %>% rowwise() %>% filter(status %in% c(11,15,21) & !decayht %in% decayht_old & !decayht_old %in% c(-1, NA))
+  error.list$T_decayht_log <- tree.check %>% rowwise() %>% filter(status %in% 0 & integrity %in% 1 & !decayht %in% decayht_old & !decayht_old %in% c(-1, NA))
   error.list$T_decay_wood <- data$tree %>% filter(!decay_wood %in% fk$decay_wood_fk & !is.na(decay_wood))
-  error.list$T_decay_wood_alive <- data$tree %>% filter(status %in% c(1:4) & !is.na(decay_wood))
+  error.list$T_decay_wood_alive <- data$tree %>% filter(status %in% 1 & !is.na(decay_wood))
   error.list$T_decay_wood_res <- tree.check %>% rowwise() %>% filter(decay_wood < decay_wood_old & !decay_wood_old %in% 99)
   error.list$T_decay <- data$tree %>% filter(!decay %in% fk$decay_fk & !is.na(decay))
-  error.list$T_decay_alive <- data$tree %>% filter(status %in% c(1:4) & !is.na(decay))
-  error.list$T_decay_stump <- data$tree %>% filter(status %in% c(0, 10) & !decay %in% 5)
+  error.list$T_decay_alive <- data$tree %>% filter(status %in% 1 & !is.na(decay))
+  error.list$T_decay_stump <- data$tree %>% filter(status %in% 0 & integrity %in% 4 & !decay %in% 5)
   error.list$T_decay_res <- tree.check %>% rowwise() %>% filter(decay < decay_old & !decay_old %in% 99)
   error.list$T_forked <- data$tree %>% filter(!forked %in% c(0, 1))
   error.list$T_dbh_pom <- data$tree %>% filter(!dbh_pom %in% c(0, 1))
@@ -342,17 +349,16 @@ check_structural_data <- function(data, fk){
   # mortality
   
   error.list$Mo_not_in_tree <- anti_join(data$mortality, data$tree, by = c("date", "treeid"))
-  error.list$Mo_alive <- data$tree %>% filter(status %in% c(1:4)) %>% inner_join(., data$mortality, by = c("pid", "tid", "date","treeid"))
-  error.list$Mo_dead <- tree.check %>% filter(!status %in% c(1:4) & !status_old %in% c(1:4)) %>% inner_join(., data$mortality, by = c("pid", "tid", "date","treeid"))
+  error.list$Mo_alive <- data$tree %>% filter(status %in% 1) %>% inner_join(., data$mortality, by = c("pid", "tid", "date","treeid"))
+  error.list$Mo_dead <- tree.check %>% filter(status %in% 0 & status_old %in% 0) %>% inner_join(., data$mortality, by = c("pid", "tid", "date","treeid"))
   error.list$Mo_mort_agent <- data$mortality %>% filter(!mort_agent %in% fk$mort_agent_fk)
   error.list$Mo_logic <- inner_join(data$mortality, data$tree, by = c("pid", "tid", "date","treeid")) %>%
     mutate(check = case_when(
-      mort_agent %in% c(0,51) & !status %in% c(11,16,21) ~ 1,                      # no visible damage
-      mort_agent %in% 21 & !status %in% 15 ~ 1,                                    # competition
-      mort_agent %in% 71 & !status %in% 0 ~ 1,                                     # humans
-      mort_agent %in% c(111,112,113) & !status %in% c(12,17,22) ~ 1,               # crown break
-      mort_agent %in% c(121,122,123,131,132,133) & !status %in% c(10,13,23) ~ 1,   # stem break
-      mort_agent %in% c(141,142,143) & !status %in% 14 ~ 1,                        # uprooted
+      mort_agent %in% c(0,51) & !integrity %in% 1 ~ 1,                            # no visible damage
+      mort_agent %in% 71 & !integrity %in% 4 ~ 1,                                 # humans
+      mort_agent %in% c(111,112,113) & !integrity %in% 2 ~ 1,                     # crown break
+      mort_agent %in% c(121,122,123,131,132,133) & !integrity %in% c(3, 4) ~ 1,   # stem break
+      mort_agent %in% c(141,142,143) & !integrity %in% 5 ~ 1,                     # uprooted
       .default = 0)) %>% filter(check %in% 1)
   error.list$Mo_0_51 <- data$mortality %>% filter(mort_agent %in% c(0, 51)) %>%
     mutate(plotid = substr(treeid, 1, nchar(treeid) - 4)) %>%
@@ -399,16 +405,17 @@ check_structural_data <- function(data, fk){
   # regeneration_subplot
   
   error.list$RS_not_in_plot <- anti_join(data$regeneration_subplot, data$plot, by = c("date", "plotid"))
-  error.list$RS_subplot_n <- data$regeneration_subplot %>% filter(!subplot_n %in% fk$transect_fk)
-  error.list$RS_subplotsize_m2 <- data$regeneration_subplot %>% filter(!subplotsize_m2 %in% 4)
+  error.list$RS_subplot <- data$regeneration_subplot %>% filter(!subplot %in% fk$transect_fk)
+  error.list$RS_reestablished <- data$regeneration_subplot %>% filter(!reestablished %in% c(0, 1))
+  error.list$RS_sampledarea_m2 <- data$regeneration_subplot %>% filter(!sampledarea_m2 %in% 4)
   error.list$RS_species <- data$regeneration_subplot %>% filter(!species %in% fk$species_fk)
-  error.list$RS_htclass <- data$regeneration_subplot %>% filter(!htclass %in% fk$htclass_fk)
+  error.list$RS_heightclass <- data$regeneration_subplot %>% filter(!heightclass %in% fk$htclass_fk)
   error.list$RS_browsing <- data$regeneration_subplot %>% filter(!browsing %in% fk$browsing_fk)
   error.list$RS_regeneratedon <- data$regeneration_subplot %>% filter(!regeneratedon %in% fk$regeneratedon_fk)
   error.list$RS_count <- data$regeneration_subplot %>% filter(is.na(count) | count < 1)
   error.list$RS_duplicates <- as_tibble(duplicated(data$regeneration_subplot)) %>% rownames_to_column("id") %>% filter(value %in% T) %>% 
     inner_join(., data$regeneration_subplot %>% rownames_to_column("id"), by = "id")
-  error.list$RS_ak <- data$regeneration_subplot %>% group_by(date, plotid, subplot_n, species, htclass, regeneratedon, browsing) %>% filter(n() > 1)
+  error.list$RS_ak <- data$regeneration_subplot %>% group_by(date, plotid, subplot, species, heightclass, regeneratedon, browsing) %>% filter(n() > 1)
   
   # soil
   
@@ -583,19 +590,23 @@ clean_structural_data <- function(data){
              is.na(old_treen) & !plotid %in% data.clean$plot$plotid[data.clean$plot$census %in% 3] & dbh_mm >= dbh_min_old & dbh_mm <= dbh_min_old + 50 ~ 1,
              is.na(old_treen) & !plotid %in% data.clean$plot$plotid[data.clean$plot$census %in% 3] & dbh_mm > dbh_min_old + 50 ~ 2,
              .default = 0),
-      growth = ifelse(!status %in% c(1:4), -1, growth),
-      growth = ifelse(status %in% c(1:4) & is.na(growth), 99, growth),
-      layer = ifelse(!status %in% c(1:4), -1, layer),
-      layer = ifelse(status %in% c(1:4) & is.na(layer), 99, layer),
-      decay = ifelse(status %in% c(0, 10), 5, decay),
-      decay = ifelse(status %in% c(1:4), -1, decay),
-      decay = ifelse(!status %in% c(1:4) & is.na(decay), 99, decay),
-      decay_wood = ifelse(status %in% c(1:4), -1, decay_wood),
-      decay_wood = ifelse(!status %in% c(1:4) & is.na(decay_wood), 99, decay_wood),
-      decayht = ifelse(status %in% c(0, 10) | decay %in% 5, 0, decayht),
-      decayht = ifelse(status %in% c(14, 16), 99, decayht),
-      decayht = ifelse(status %in% c(1:4), -1, decayht),
-      decayht = ifelse(!status %in% c(1:4) & is.na(decayht), 99, decayht)) %>%
+      growth = ifelse(status %in% 0, -1, growth),
+      growth = ifelse(status %in% 1 & is.na(growth), 99, growth),
+      layer = ifelse(status %in% 0, -1, layer),
+      layer = ifelse(status %in% 1 & is.na(layer), 99, layer),
+      decay = ifelse(status %in% 0 & integrity %in% 4, 5, decay),
+      decay = ifelse(status %in% 1, -1, decay),
+      decay = ifelse(status %in% 0 & is.na(decay), 99, decay),
+      decay_wood = ifelse(status %in% 1, -1, decay_wood),
+      decay_wood = ifelse(status %in% 0 & is.na(decay_wood), 99, decay_wood),
+      decayht = ifelse(status %in% 0 & integrity %in% 4 | decay %in% 5, 0, decayht),
+      decayht = ifelse(status %in% 0 & integrity %in% 5, 99, decayht),
+      decayht = ifelse(status %in% 1, -1, decayht),
+      decayht = ifelse(status %in% 0 & is.na(decayht), 99, decayht),
+      dbh_height = case_when(
+        integrity %in% c(1:3, 5) ~ 1.30,
+        integrity %in% 4 ~ 0.30,
+        integrity %in% 99 ~ NA)) %>%
     select(-old_treen, -pid, -tid, -plotsize, -foresttype, -plotsize_old, -dbh_min_old, -distance_m)
   
   # microsites
@@ -615,9 +626,9 @@ clean_structural_data <- function(data){
   
   # data.clean$regeneration <- data$regeneration
   
-  # regeneration_subplot
+  # regeneration_subplot -> regeneration!
   
-  data.clean$regeneration_subplot <- data$regeneration_subplot
+  data.clean$regeneration <- data$regeneration_subplot
   
   # regref
   
