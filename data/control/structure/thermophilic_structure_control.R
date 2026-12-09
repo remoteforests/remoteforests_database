@@ -40,7 +40,7 @@ for (i in fr){
   
   data.raw$plot <- bind_rows(data.raw$plot, data$plot)
   data.raw$tree <- bind_rows(data.raw$tree, data$tree)
-  data.raw$microsites <- bind_rows(data.raw$microsites, data$microsites)
+  # data.raw$microsites <- bind_rows(data.raw$microsites, data$microsites)
   data.raw$mortality <- bind_rows(data.raw$mortality, data$mortality)
   data.raw$deadwood <- bind_rows(data.raw$deadwood, data$deadwood)
   data.raw$regeneration <- bind_rows(data.raw$regeneration, data$regeneration)
@@ -52,13 +52,6 @@ for (i in fr){
   remove(data)
   
 }
-
-## summarise regeneration due to browsing exclusion
-
-data.raw$regeneration <- data.raw$regeneration %>% 
-  group_by(date, plotid, species, htclass, regeneratedon) %>% 
-  summarise(count = sum(count)) %>% 
-  ungroup()
 
 ## change browsing codes for reg_subplot and summarise
 
@@ -231,9 +224,9 @@ ggplot(data.raw$tree) +
 
 data.clean <- clean_structural_data(data = data.raw)
 
-## status 14 (16) -> decayht = 99
+## status = 0 & integrity = 5 -> decayht = 99
 
-data.clean$tree <- data.clean$tree %>% mutate(decayht = ifelse(status %in% c(14,16), 99, decayht))
+data.clean$tree <- data.clean$tree %>% mutate(decayht = ifelse(status %in% 0 & integrity %in% 5, 99, decayht))
 
 # 1. 4. export ------------------------------------------------------------
 
